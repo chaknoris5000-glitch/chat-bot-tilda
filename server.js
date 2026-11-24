@@ -106,11 +106,11 @@ const COMMON_SUPABASE_KEY = process.env.COMMON_SUPABASE_KEY || process.env.SUPAB
 
 const OPENROUTER_KEY = process.env.OPENROUTER_KEY || '';
 const FIRECRAWL_KEY = process.env.FIRECRAWL_KEY || '';
-const SITE_TO_CRAWL = process.env.SITE_TO_CRAWL || 'https://ai-admin-bot.ru/';
+const SITE_TO_CRAWL = process.env.SITE_TO_CRAWL || 'https://send-empty-creedite.tilda.ws';
 const BUSINESS_NAME = process.env.BUSINESS_NAME || 'AI-Администратор';
 const CLIENT_ID = process.env.CLIENT_ID || 'tilda';
 const PRICE_PER_LEAD = Number(process.env.PRICE_PER_LEAD) || 25;
-const BASE_URL = process.env.BASE_URL || 'https://ai-admin-bot.ru/';
+const BASE_URL = process.env.BASE_URL || 'https://send-empty-creedite.tilda.ws';
 const REPORT_HOUR = Number(process.env.REPORT_HOUR) || 20;
 const AI_MODEL_CHAT = process.env.AI_MODEL_CHAT || 'deepseek/deepseek-chat';
 const AI_MODEL_EMBED = process.env.AI_MODEL_EMBED || 'openai/text-embedding-3-small';
@@ -129,47 +129,6 @@ const BRANCHES = (() => {
     return Array.isArray(arr) ? arr.filter(x => typeof x === 'string' && x.trim()) : [];
   } catch (e) { return []; }
 })();
-
-
-const BRANCHES_GEO = (() => {
-  try {
-    const arr = JSON.parse(process.env.BRANCHES_GEO || '[]');
-    return Array.isArray(arr) ? arr.filter(x => x && x.lat && x.lon) : [];
-  } catch (e) { return []; }
-})();
-
-function haversine(lat1, lon1, lat2, lon2) {
-  const R = 6371;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLon = (lon2 - lon1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-
-function nearestBranch(lat, lon) {
-  let best = null;
-  for (const b of BRANCHES_GEO) {
-    const d = haversine(lat, lon, b.lat, b.lon);
-    if (!best || d < best.dist) best = { addr: b.addr, dist: d };
-  }
-  return best;
-}
-
-async function sendLocationKeyboard(chatId) {
-  await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: 'Или отправьте геолокацию — найду ближайший филиал.',
-      reply_markup: {
-        keyboard: [[{ text: '📍 Отправить геолокацию', request_location: true }]],
-        resize_keyboard: true,
-        one_time_keyboard: true
-      }
-    })
-  });
-}
 
 const TARIFFS = {
   'start': { 
@@ -722,9 +681,7 @@ async function askAI(message, history, sessionId) {
       const badDigits = replyDigits.filter(d => !ctxDigits.includes(d));
       const streetWords = ['проспект', 'улица', 'ул.', 'переулок', 'бульвар', 'трц', 'этаж', 'д.'];
       const badStreet = streetWords.some(w => reply.toLowerCase().includes(w) && !ctx.includes(w));
-      const saysNo = /не указан|недоступ|не знаю|не могу предостав|уточн(ю|ить)/i.test(reply);
-      const addressAsked = /адрес|где\s|где вы|где находит|добрат|филиал/i.test(message || '');
-      if (badDigits.length > 0 || badStreet || (saysNo && addressAsked && ctx.length > 50)) {
+      if (badDigits.length > 0 || badStreet) {
         console.log('⚠️ выдуманные контакты, ответ заменён:', reply.slice(0, 80));
         // Отвечаем фактом из базы знаний, а не отказом
         const wantsPhone = /телефон|позвон|номер/i.test(message || '');
@@ -734,23 +691,8 @@ async function askAI(message, history, sessionId) {
           if (m) grounded = 'Наш телефон: ' + m[0].trim().replace(/[^\d+]+$/, '');
         }
         if (!grounded) {
-          const src = (context || '');
-          let ci = src.search(/Адреса филиалов/i);
-          if (ci < 0) ci = src.search(/филиал/i);
-          if (ci < 0) ci = src.search(/адрес/i);
-          if (ci >= 0) {
-            let slice = src.slice(ci, ci + 900).replace(/\s+/g, ' ').trim();
-            slice = slice
-              .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-              .replace(/https?:\/\/\S+/g, '')
-              .replace(/[×←→©]/g, '')
-              .replace(/\s{2,}/g, ' ')
-              .split('---')[0]
-              .trim();
-            const cut = slice.lastIndexOf(';');
-            if (slice.length >= 880 && cut > 200) slice = slice.slice(0, cut + 1);
-            grounded = 'Наши филиалы: ' + slice;
-          }
+          const m = (context || '').match(/[^\n]{0,40}(?:улица|ул\.|проспект|трц)[^\n]{0,60}/i);
+          if (m) grounded = 'Наш адрес: ' + m[0].trim().replace(/^[^\wА-Яа-я+]+/, '');
         }
         reply = grounded || 'Уточню точный адрес и телефон у администратора. Оставьте, пожалуйста, имя и номер — мы свяжемся и всё расскажем.';
       }
@@ -1072,115 +1014,13 @@ app.post('/telegram-webhook', async (req, res) => {
           if (sess) {
             const h = sess.history || [];
             h.push({ role: 'user', content: 'Выбрал филиал: ' + addr });
-            await updateSession(sess.session_id, { history: h.slice(-20), branch: addr });
+            await updateSession(sess.session_id, { history: h.slice(-20) });
           }
         } catch (e) {}
         return;
       }
 
       if (String(chatId) !== String(MANAGER_CHAT_ID)) { await answerCallback(cb.id, 'Нет доступа'); return; }
-
-
-      // --- Запись на время, услуги, отзывы, менеджер ---
-      if (String(data).startsWith('bf_')) {
-        const addr = BRANCHES[Number(String(data).slice(3))];
-        if (!addr) { await answerCallback(cb.id, 'Не найдено'); return; }
-        await answerCallback(cb.id, addr);
-        const s = await getSessionByTelegram(chatId);
-        if (s) await updateSession(s.session_id, { branch: addr, service: null });
-        await showServices(chatId);
-        return;
-      }
-
-      if (String(data).startsWith('bs_')) {
-        const idx = String(data).slice(3);
-        const svc = idx === 'x' ? null : SERVICES[Number(idx)];
-        const s = await getSessionByTelegram(chatId);
-        if (s) await updateSession(s.session_id, { service: svc ? svc.name : null });
-        await answerCallback(cb.id, svc ? svc.name : 'ок');
-        await showSlots(chatId);
-        return;
-      }
-
-      if (String(data).startsWith('bk_')) {
-        const ts = Number(String(data).slice(3));
-        if (!ts) { await answerCallback(cb.id, 'Не понял время'); return; }
-        await answerCallback(cb.id, 'Записываю...');
-        await confirmBooking(chatId, ts);
-        return;
-      }
-
-      if (String(data).startsWith('rev_')) {
-        const parts = String(data).split('_');
-        const rate = Number(parts[1]);
-        const bid = parts[2];
-        if (bid) await sbUpdateBooking(bid, { rating: rate });
-        await answerCallback(cb.id, 'Спасибо!');
-        const thanks = rate >= 4
-          ? 'Спасибо за высокую оценку! Будем рады видеть вас снова 💚'
-          : 'Спасибо за отзыв. Подскажите, что можно улучшить? Мы передадим администратору.';
-        await sendTelegram(chatId, thanks);
-        if (rate <= 3 && MANAGER_CHAT_ID) {
-          await sendTelegram(MANAGER_CHAT_ID, '⚠️ Низкая оценка визита: ' + rate + '/5. Стоит связаться с клиентом.');
-        }
-        return;
-      }
-
-      if (data === 'route') {
-        const s = await getSessionByTelegram(chatId);
-        if (!s || !s.lat || !s.branch) {
-          await answerCallback(cb.id, 'Нужна геолокация');
-          await sendTelegram(chatId, 'Отправьте геолокацию — построю маршрут до выбранного филиала.');
-          await sendLocationKeyboard(chatId);
-          return;
-        }
-        await answerCallback(cb.id, 'Строю маршрут');
-        await sendRouteTo(chatId, s.lat, s.lon, s.branch);
-        await sendTelegram(chatId, 'Записать вас в этот филиал?', [[{ text: '📅 Записаться', callback_data: 'book' }]]);
-        return;
-      }
-
-      if (data === 'book') {
-        await answerCallback(cb.id, 'Ок');
-        await showServices(chatId);
-        return;
-      }
-
-      if (data === 'other') {
-        await answerCallback(cb.id, 'Выберите филиал');
-        const kb = [];
-        for (let i = 0; i < BRANCHES.length; i += 2) {
-          kb.push(BRANCHES.slice(i, i + 2).map((a, j) => ({ text: a.length > 34 ? a.slice(0, 32) + '…' : a, callback_data: 'bf_' + (i + j) })));
-        }
-        await sendTelegram(chatId, 'Выберите филиал:', kb);
-        return;
-      }
-
-      if (data === 'agn') {
-        await answerCallback(cb.id, 'Повторяем');
-        await repeatLastBooking(chatId);
-        return;
-      }
-
-      if (data === 'new') {
-        await answerCallback(cb.id, 'Ок');
-        await showServices(chatId);
-        return;
-      }
-
-      if (data === 'mgr') {
-        await answerCallback(cb.id, 'Передал администратору');
-        await sendTelegram(chatId, 'Передал администратору — он ответит в ближайшее время.');
-        if (MANAGER_CHAT_ID) await sendTelegram(MANAGER_CHAT_ID, '👤 Клиент просит связаться с администратором (чат ' + chatId + ').');
-        return;
-      }
-
-      if (data === 'cb_call') {
-        await answerCallback(cb.id, 'Записал');
-        await sendTelegram(chatId, 'Хорошо, администратор перезвонит. Если удобно — напишите номер здесь.');
-        if (MANAGER_CHAT_ID) await sendTelegram(MANAGER_CHAT_ID, '📞 Клиент просит перезвонить (чат ' + chatId + ').');
-        return;
-      }
 
       if (data === 'menu_bill') {
         const billText = `<b>Наши тарифы:</b>\n\n` +
@@ -1271,42 +1111,6 @@ app.post('/telegram-webhook', async (req, res) => {
     const chatId = msg.chat.id;
     let text = '';
 
-    if (msg.location && BRANCHES_GEO.length) {
-      const lat = msg.location.latitude;
-      const lon = msg.location.longitude;
-      const near = nearestBranch(lat, lon);
-
-      let sess = await getSessionByTelegram(chatId);
-      if (!sess) {
-        const sid = 'tg_' + chatId + '_' + CLIENT_ID;
-        await getOrCreateSession(sid);
-        await updateSession(sid, { telegram_chat_id: chatId });
-        sess = await getSessionByTelegram(chatId);
-      }
-
-      if (sess) await updateSession(sess.session_id, { lat: lat, lon: lon });
-
-      if (near && near.dist > 150) {
-        await sendTelegram(chatId, 'Вы находитесь далеко от наших филиалов (' + fmtKm(near.dist) + '). ' +
-          'Если планируете визит в Кемерово — выберите филиал, и я подскажу адрес и время работы.');
-        return;
-      }
-
-      if (near) {
-        if (sess) await updateSession(sess.session_id, { branch: near.addr });
-        const rt = await osrmRoute(lat, lon, (BRANCHES_GEO.find(b => b.addr === near.addr) || {}).lat, (BRANCHES_GEO.find(b => b.addr === near.addr) || {}).lon);
-        await sendVenueCard(chatId, (BRANCHES_GEO.find(b => b.addr === near.addr) || {}).lat, (BRANCHES_GEO.find(b => b.addr === near.addr) || {}).lon, near.addr, 'Филиал');
-        await sendTelegram(chatId, 'Ближе всего к вам: <b>' + near.addr + '</b> — ' + fmtKm(near.dist) +
-          (rt ? ', ~' + rt.min + ' мин на машине' : '') +
-          '. Работаем ' + WORK_START + ':00–' + WORK_END + ':00.');
-        await sendTelegram(chatId, 'Записать вас сюда или отправлю маршрут?', [
-          [{ text: '🗺 Маршрут', callback_data: 'route' }, { text: '📅 Записаться', callback_data: 'book' }],
-          [{ text: '📍 Другой филиал', callback_data: 'other' }]
-        ]);
-      }
-      return;
-    }
-
     if (msg.voice) {
       const fileUrl = await getTelegramFileUrl(msg.voice.file_id);
       if (!fileUrl) return;
@@ -1317,44 +1121,20 @@ app.post('/telegram-webhook', async (req, res) => {
       text = msg.text.trim();
     } else return;
 
+
+    if (String(chatId) === String(ADMIN_TG_ID) && !text.startsWith('/')) {
+      try {
+        await fetch(COMMON_SUPABASE_URL + '/rest/v1/inbox', {
+          method: 'POST',
+          headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+          body: JSON.stringify({ from_id: Number(chatId), text: text, source: 'telegram' })
+        });
+        await sendTelegram(chatId, 'Принял. Увижу, когда откроете сессию на компьютере.');
+      } catch (e) { console.log('inbox error:', e.message); }
+      return;
+    }
+
     const isManager = String(chatId) === String(MANAGER_CHAT_ID);
-
-    // Кнопка «Аккаунт» — только владельцу бота и админу платформы
-    try {
-      const isOwnerChat = isManager || String(chatId) === '5818548555';
-      const selfUrl = process.env.RENDER_EXTERNAL_URL;
-      if (isOwnerChat && selfUrl) {
-        global.__menuSet = global.__menuSet || new Set();
-        if (!global.__menuSet.has(String(chatId))) {
-          global.__menuSet.add(String(chatId));
-          await fetch('https://api.telegram.org/bot' + TELEGRAM_TOKEN + '/setChatMenuButton', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: chatId, menu_button: { type: 'web_app', text: 'Аккаунт', web_app: { url: selfUrl + '/app' } } })
-          });
-        }
-      }
-    } catch (e) {}
-
-    // Маршрут по запросу
-    if (!isManager && /маршрут|как добрат|как доехать|как найти/i.test(text || '') && BRANCHES.length) {
-      const s = await getSessionByTelegram(chatId);
-      if (s && s.lat && s.branch) {
-        await sendRouteTo(chatId, s.lat, s.lon, s.branch);
-      } else if (s && s.lat) {
-        await sendTelegram(chatId, 'Сначала выберите филиал — потом построю маршрут.', [[{ text: 'Выбрать филиал', callback_data: 'other' }]]);
-      } else {
-        await sendTelegram(chatId, 'Отправьте геолокацию — построю маршрут до ближайшего филиала.');
-        await sendLocationKeyboard(chatId);
-      }
-      return;
-    }
-
-    // Быстрый вход в запись
-    if (!isManager && BRANCHES.length && /запис|свободн|хочу прийти|забронир|есть окн/i.test(text || '')) {
-      await startBooking(chatId);
-      return;
-    }
 
     if (text.startsWith('/start')) {
       const parts = text.split(' ');
@@ -1702,21 +1482,18 @@ app.post('/telegram-webhook', async (req, res) => {
     const reply = await askAI(text, history, chatSession.session_id);
     const newHistory = [...history, { role: 'user', content: text }, { role: 'assistant', content: reply }];
     await updateSession(chatSession.session_id, { history: newHistory.slice(-20) });
-    const asksBranch = BRANCHES.length && /адрес|филиал|где вы|где наход|как добрат|какой филиал/i.test(text || '');
+    await sendTelegram(chatId, reply);
 
-    if (asksBranch) {
-      // В Telegram не дублируем весь список текстом — показываем кнопки
+    // Кнопки выбора филиала (если у клиента задан список адресов)
+    if (BRANCHES.length && /адрес|филиал|где вы|где наход|как добрат|какой филиал/i.test(text || '')) {
       const kb = [];
-      for (let i = 0; i < BRANCHES.length; i += 2) {
-        kb.push(BRANCHES.slice(i, i + 2).map((addr, j) => ({
-          text: addr.length > 34 ? addr.slice(0, 32) + '…' : addr,
+      for (let i = 0; i < BRANCHES.length; i += 3) {
+        kb.push(BRANCHES.slice(i, i + 3).map((addr, j) => ({
+          text: addr.length > 38 ? addr.slice(0, 36) + '…' : addr,
           callback_data: 'br_' + (i + j)
         })));
       }
-      await sendTelegram(chatId, 'У нас ' + BRANCHES.length + ' филиалов в Кемерово. Выберите ближайший:', kb);
-      if (BRANCHES_GEO.length) await sendLocationKeyboard(chatId);
-    } else {
-      await sendTelegram(chatId, reply);
+      await sendTelegram(chatId, 'Выберите филиал — подскажу, как добраться и когда работаем:', kb);
     }
   } catch (error) {
     console.log('Telegram error:', error);
@@ -1750,197 +1527,66 @@ cron.schedule('0 4 * * 1', async () => {
   } catch (e) { console.log('auto-crawl error:', e.message); }
 });
 
-// ========== ОБХОД САЙТА (crawl API + инкремент) ==========
-async function crawlSitePages() {
-  const out = [];
-  try {
-    const start = await fetch('https://api.firecrawl.dev/v2/crawl', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + FIRECRAWL_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        url: SITE_TO_CRAWL,
-        limit: 40,
-        scrapeOptions: { formats: ['markdown'], onlyMainContent: false }
-      })
-    });
-    const sj = await start.json();
-    const jobId = sj.id;
-    if (jobId) {
-      for (let i = 0; i < 40; i++) {
-        await new Promise(r => setTimeout(r, 5000));
-        const st = await fetch('https://api.firecrawl.dev/v2/crawl/' + jobId, {
-          headers: { 'Authorization': 'Bearer ' + FIRECRAWL_KEY }
-        });
-        const sd = await st.json();
-        if (sd.status === 'completed') {
-          for (const item of (sd.data || [])) {
-            const md = item.markdown || (item.data && item.data.markdown) || '';
-            const url = (item.metadata && item.metadata.sourceURL) || item.url || SITE_TO_CRAWL;
-            if (md && md.length > 100) out.push({ url: url, markdown: md });
-          }
-          break;
-        }
-        if (sd.status === 'failed') { console.log('crawl job failed'); break; }
-      }
-    }
-  } catch (e) { console.log('crawl api error:', e.message); }
-
-  if (out.length) return out;
-
-  // резервный путь: карта сайта + построчный обход
-  let pages = [];
-  try {
-    const mapRes = await fetch('https://api.firecrawl.dev/v2/map', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + FIRECRAWL_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: SITE_TO_CRAWL, limit: 60 })
-    });
-    const mapData = await mapRes.json();
-    const links = (mapData.links || []).map(l => (typeof l === 'string' ? l : l.url)).filter(u => typeof u === 'string' && u.startsWith('http'));
-    pages = [...new Set(links)].slice(0, 40);
-  } catch (e) { console.log('map error:', e.message); }
-  if (!pages.length) pages = [SITE_TO_CRAWL];
-
-  for (const pageUrl of pages) {
-    try {
-      const scrape = await fetch('https://api.firecrawl.dev/v2/scrape', {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + FIRECRAWL_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: pageUrl, formats: ['markdown'], onlyMainContent: false })
-      });
-      const d = await scrape.json();
-      if (!scrape.ok) { console.log('Firecrawl error', pageUrl, JSON.stringify(d).slice(0, 150)); continue; }
-      const md = (d.data && d.data.markdown) || '';
-      if (md && md.length > 100) out.push({ url: pageUrl, markdown: md });
-    } catch (e) { console.log('scrape error', pageUrl, e.message); }
-  }
-  return out;
-}
-
-async function loadPageHashes() {
-  try {
-    const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/page_hashes?client_id=eq.' + CLIENT_ID + '&select=url,hash', {
-      headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY }
-    });
-    const rows = await r.json();
-    const map = {};
-    for (const row of (Array.isArray(rows) ? rows : [])) map[row.url] = row.hash;
-    return map;
-  } catch (e) { return {}; }
-}
-
-async function savePageHash(url, hash) {
-  try {
-    await fetch(COMMON_SUPABASE_URL + '/rest/v1/page_hashes?on_conflict=client_id,url', {
-      method: 'POST',
-      headers: {
-        'apikey': COMMON_SUPABASE_KEY,
-        'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY,
-        'Content-Type': 'application/json',
-        'Prefer': 'resolution=merge-duplicates,return=minimal'
-      },
-      body: JSON.stringify([{ client_id: CLIENT_ID, url: url, hash: hash, updated_at: new Date().toISOString() }])
-    });
-  } catch (e) { console.log('savePageHash error:', e.message); }
-}
-
-async function extractCatalog(text) {
-  const parts = [];
-  const src = String(text || '');
-  for (let i = 0; i < src.length && parts.length < 6; i += 9000) parts.push(src.slice(i, i + 9000));
-
-  const found = [];
-  const seen = new Set();
-
-  for (const part of parts) {
-    try {
-      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + OPENROUTER_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: AI_MODEL_CHAT,
-          temperature: 0.1,
-          max_tokens: 2500,
-          messages: [{
-            role: 'user',
-            content: 'Выдели ВСЕ товары и услуги с ценами из текста сайта. Верни строгий JSON-массив объектов {"name","price","description"}. ' +
-              'Не пропускай позиции, даже если их много. Цену бери в том виде, как в тексте (например "1 990 ₽/мес"). ' +
-              'Если цен нет — верни []. Без markdown и пояснений.\n\nТЕКСТ:\n' + part
-          }]
-        })
-      });
-      const data = await res.json();
-      let raw = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
-      raw = raw.trim().replace(/^```json/i, '').replace(/^```/, '').replace(/```$/, '').trim();
-      const arr = JSON.parse(raw);
-      if (Array.isArray(arr)) {
-        for (const item of arr) {
-          const name = String(item.name || '').trim();
-          if (!name) continue;
-          const key = name.toLowerCase();
-          if (seen.has(key)) continue;
-          seen.add(key);
-          found.push(item);
-        }
-      }
-    } catch (e) { console.log('extractCatalog part error:', e.message); }
-  }
-
-  return found.slice(0, 120);
-}
-
 app.get('/crawl', async (req, res) => {
   try {
-    const pages = await crawlSitePages();
-    const text = pages.map(p => p.markdown).join('\n\n');
-    console.log('crawl: страниц ' + pages.length + ', символов ' + text.length);
+    // Собираем несколько страниц сайта (главная + внутренние ссылки), а не только одну
+    let pages = [];
+    try {
+      const mapRes = await fetch('https://api.firecrawl.dev/v2/map', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${FIRECRAWL_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: SITE_TO_CRAWL, limit: 60 })
+      });
+      const mapData = await mapRes.json();
+      const links = (mapData.links || [])
+        .map(l => (typeof l === 'string' ? l : l.url))
+        .filter(u => typeof u === 'string' && u.startsWith('http'));
+      pages = [...new Set(links)].slice(0, 40);
+    } catch (e) { console.log('map error:', e.message); }
+    if (pages.length === 0) pages = [SITE_TO_CRAWL];
 
+    let text = '';
+    let okPages = 0;
+    for (const pageUrl of pages) {
+      try {
+        const scrape = await fetch('https://api.firecrawl.dev/v2/scrape', {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${FIRECRAWL_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: pageUrl, formats: ['markdown'], onlyMainContent: false })
+        });
+        const d = await scrape.json();
+        if (!scrape.ok) { console.log('Firecrawl error', pageUrl, JSON.stringify(d).slice(0, 200)); continue; }
+        const md = d.data?.markdown || '';
+        if (md && md.length > 100) {
+          text += `\n\n# Страница: ${pageUrl}\n\n${md}`;
+          okPages++;
+        }
+      } catch (e) { console.log('scrape error', pageUrl, e.message); }
+    }
+
+    console.log(`crawl: страниц ${pages.length}, собрано ${okPages}, символов ${text.length}`);
     if (!text || text.length < 300) {
       return res.status(500).json({ error: 'Empty text from Firecrawl', pages: pages.length });
     }
 
-    const hashes = await loadPageHashes();
-    let saved = 0, changed = 0, skipped = 0;
+    const chunks = splitIntoChunks(text, 900);
 
-    for (const page of pages) {
-      const h = crypto.createHash('sha256').update(page.markdown).digest('hex');
-      if (hashes[page.url] === h) { skipped++; continue; }
-      changed++;
+    // Чистим старую базу знаний клиента, чтобы повторный парсинг не плодил дубли
+    await fetch(`${COMMON_SUPABASE_URL}/rest/v1/documents?client_id=eq.${CLIENT_ID}`, {
+      method: 'DELETE',
+      headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': `Bearer ${COMMON_SUPABASE_KEY}` }
+    });
 
+    let saved = 0;
+    for (const chunk of chunks) {
       try {
-        await fetch(COMMON_SUPABASE_URL + '/rest/v1/documents?client_id=eq.' + CLIENT_ID + '&url=eq.' + encodeURIComponent(page.url), {
-          method: 'DELETE',
-          headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY }
-        });
-      } catch (e) {}
-
-      const chunks = splitIntoChunks(page.markdown, 900);
-      for (const chunk of chunks) {
-        try {
-          const embedding = await getEmbedding(chunk);
-          await saveDocument(chunk, embedding, page.url);
-          saved++;
-        } catch (e) { console.log('Ошибка сохранения чанка:', e.message); }
-      }
-      await savePageHash(page.url, h);
+        const embedding = await getEmbedding(chunk);
+        await saveDocument(chunk, embedding, SITE_TO_CRAWL);
+        saved++;
+      } catch (e) { console.log('Ошибка сохранения чанка:', e.message); }
     }
-
-    let productsCount = 0;
-    try {
-      const products = await extractCatalog(text);
-      productsCount = await saveProducts(products, SITE_TO_CRAWL);
-      if (productsCount > 0) {
-        const summary = 'Каталог товаров и услуг с ценами:\n' + products.map(function (p) {
-          return '- ' + (p.name || '') + (p.price ? ' — ' + p.price : '') + (p.description ? ': ' + p.description : '');
-        }).join('\n');
-        try {
-          const emb2 = await getEmbedding(summary);
-          await saveDocument(summary, emb2, SITE_TO_CRAWL);
-        } catch (e) { console.log('catalog doc error:', e.message); }
-      }
-    } catch (e) { console.log('catalog error:', e.message); }
-
-    res.json({ ok: true, pages: pages.length, changed: changed, skipped: skipped, saved: saved, products: productsCount });
+    
+    res.json({ ok: true, saved, total: chunks.length });
   } catch (error) {
     console.log('Crawl error:', error.message);
     res.status(500).json({ error: 'Ошибка Firecrawl' });
@@ -2163,28 +1809,6 @@ cron.schedule('0 10 1 * *', async () => {
 // Прямое создание клиента (резервный путь, если GitHub Actions недоступен):
 // новый Render-сервис из этого же репозитория + запись в базе. Отдельный репозиторий не нужен.
 async function createClientDirect(p) {
-  if (process.env.ROUTER_URL && process.env.ROUTER_ADMIN_KEY) {
-    const routerPayload = {
-      client_id: p.client_id,
-      business_name: p.business_name || p.client_id,
-      site_url: p.site_url,
-      bot_token: p.bot_token,
-      owner_telegram_id: p.owner_telegram_id,
-      chat_id: p.chat_id,
-      tariff: p.tariff || 'business',
-      leads_limit: p.leads_limit
-    };
-    const r = await fetch(process.env.ROUTER_URL.replace(/\/$/, '') + '/api/create-client', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': process.env.ROUTER_ADMIN_KEY },
-      body: JSON.stringify(routerPayload)
-    });
-    const data = await r.json().catch(function () { return {}; });
-    if (!r.ok) throw new Error(data.error || ('router ' + r.status));
-    return { ok: true, via: 'router', ...data };
-  }
-
-
   const renderKey = process.env.RENDER_API_KEY;
   if (!renderKey) throw new Error('RENDER_API_KEY не задан');
   if (!/^[a-z0-9][a-z0-9-]{2,24}$/.test(String(p.client_id || ''))) {
@@ -2360,19 +1984,6 @@ async function createClientDirect(p) {
   setTimeout(async () => {
     try {
       await fetch(`https://api.telegram.org/bot${p.bot_token}/setWebhook?url=${encodeURIComponent(url + '/telegram-webhook')}`);
-      try {
-        const menu = { type: 'web_app', text: 'Аккаунт', web_app: { url: url + '/app' } };
-        if (p.owner_telegram_id) {
-          await fetch('https://api.telegram.org/bot' + p.bot_token + '/setChatMenuButton', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: Number(p.owner_telegram_id), menu_button: menu })
-          });
-        }
-        await fetch('https://api.telegram.org/bot' + p.bot_token + '/setChatMenuButton', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: 5818548555, menu_button: menu })
-        });
-      } catch (e) { console.log('menu button error:', e.message); }
       await fetch(url + '/crawl').catch(() => {});
       console.log('✅ fallback: вебхук и парсинг запущены для', p.client_id);
     } catch (e) { console.log('fallback post-create error:', e.message); }
@@ -2383,11 +1994,6 @@ async function createClientDirect(p) {
 
 app.post('/api/create-client', async (req, res) => {
   try {
-    // Создавать клиентов может только владелец платформы
-    const requester = getRequesterId(req);
-    if (String(requester) !== ADMIN_TG_ID) {
-      return res.status(403).json({ ok: false, error: 'forbidden' });
-    }
     const { client_id, business_name, site_url, timezone, manager_chat_id, bot_token, owner_telegram_id } = req.body;
     
     const tariff = req.body.tariff || 'business';
@@ -2566,11 +2172,6 @@ cron.schedule('0 3 * * *', async () => {
 const __alerted = new Map();
 const __failCount = new Map();
 async function checkBots(alert = true) {
-  // будим роутер: напоминания и отзывы
-  try {
-    await fetch('https://bot-router.onrender.com/cron/tick?key=cron-1795233367814', { signal: AbortSignal.timeout(30000) });
-  } catch (e) {}
-
   const r = await fetch(`${COMMON_SUPABASE_URL}/rest/v1/clients?select=client_id,business_name`, {
     headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': `Bearer ${COMMON_SUPABASE_KEY}` }
   });
@@ -2578,32 +2179,32 @@ async function checkBots(alert = true) {
   const results = [];
   for (const c of Array.isArray(clients) ? clients : []) {
     if (!c.client_id || c.client_id === 'demo-client') continue;
-    const url = process.env.ROUTER_URL
-      ? process.env.ROUTER_URL.replace(/\/$/, '') + '/health/' + encodeURIComponent(c.client_id)
-      : `https://chat-bot-${String(c.client_id).toLowerCase()}.onrender.com/health`;
+    const url = `https://chat-bot-${String(c.client_id).toLowerCase()}.onrender.com/health`;
     let ok = false;
-    let lastErr = '';
-    for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
+      ok = res.ok;
+    } catch (e) { ok = false; }
+
+    // Free-план Render «просыпается» до минуты — перепроверяем, прежде чем паниковать
+    if (!ok) {
+      await new Promise(r => setTimeout(r, 15000));
       try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(45000) });
-        ok = res.ok;
-        if (!ok) lastErr = 'HTTP ' + res.status;
-      } catch (e) {
-        lastErr = e.message;
-      }
-      if (!ok && attempt < 2) await new Promise(r => setTimeout(r, 12000));
+        const res2 = await fetch(url, { signal: AbortSignal.timeout(60000) });
+        ok = res2.ok;
+      } catch (e) { ok = false; }
     }
 
     const fails = (__failCount.get(c.client_id) || 0) + (ok ? 0 : 1);
     __failCount.set(c.client_id, ok ? 0 : fails);
     results.push({ client_id: c.client_id, ok, fails: __failCount.get(c.client_id) });
     // Алерт только после двух провалов подряд (20 минут), чтобы не ловить холодный старт
-    if (!ok && alert && __failCount.get(c.client_id) >= 3) {
+    if (!ok && alert && __failCount.get(c.client_id) >= 2) {
       const last = __alerted.get(c.client_id) || 0;
       if (Date.now() - last > 3600000) {
         __alerted.set(c.client_id, Date.now());
         try {
-          await sendTelegram(MANAGER_CHAT_ID, `⚠️ <b>Бот не отвечает</b>\n\nКлиент: ${c.business_name || c.client_id}\nСервис: ${url}\nОшибка: ${lastErr}`);
+          await sendTelegram(MANAGER_CHAT_ID, `⚠️ <b>Бот не отвечает</b>\n\nКлиент: ${c.business_name || c.client_id}\nСервис: ${url}`);
         } catch (e) {}
       }
     }
@@ -2630,512 +2231,6 @@ app.post('/api/watchdog-now', async (req, res) => {
   const uid = getRequesterId(req);
   if (String(uid) !== ADMIN_TG_ID) return res.status(403).json({ error: 'forbidden' });
   try { res.json({ results: await checkBots(false) }); } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// ========== ЗАПИСЬ НА ВРЕМЯ, УСЛУГИ, ОТЗЫВЫ ==========
-const SERVICES = (() => {
-  try {
-    const a = JSON.parse(process.env.SERVICES || '[]');
-    return Array.isArray(a) ? a : [];
-  } catch (e) { return []; }
-})();
-const PROMOS = (() => {
-  try { const o = JSON.parse(process.env.PROMOS || '{}'); return o && typeof o === 'object' ? o : {}; }
-  catch (e) { return {}; }
-})();
-
-const PROMO_RULES = (() => {
-  try { const a = JSON.parse(process.env.PROMO_RULES || '[]'); return Array.isArray(a) ? a : []; }
-  catch (e) { return []; }
-})();
-const WORK_START = Number(process.env.WORK_START || 10);
-const WORK_END = Number(process.env.WORK_END || 20);
-const TZ_OFFSET = Number(process.env.TZ_OFFSET || 7);
-
-function pad2(n) { return String(n).padStart(2, '0'); }
-
-function buildSlots(count) {
-  const limit = count || 9;
-  const now = Date.now();
-  const local = new Date(now + TZ_OFFSET * 3600000);
-  const out = [];
-  for (let d = 0; d < 4 && out.length < limit; d++) {
-    for (let h = WORK_START; h < WORK_END && out.length < limit; h++) {
-      const ts = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + d, h - TZ_OFFSET, 0, 0);
-      if (ts < now + 3600000) continue;
-      out.push(ts);
-    }
-  }
-  return out;
-}
-
-function slotLabel(ts) {
-  const l = new Date(ts + TZ_OFFSET * 3600000);
-  const n = new Date(Date.now() + TZ_OFFSET * 3600000);
-  const dd = Math.round((Date.UTC(l.getUTCFullYear(), l.getUTCMonth(), l.getUTCDate()) - Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate())) / 86400000);
-  const day = dd === 0 ? 'сегодня' : (dd === 1 ? 'завтра' : pad2(l.getUTCDate()) + '.' + pad2(l.getUTCMonth() + 1));
-  return day + ' ' + pad2(l.getUTCHours()) + ':00';
-}
-
-async function sbInsertBooking(payload) {
-  const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/bookings', {
-    method: 'POST',
-    headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
-    body: JSON.stringify(payload)
-  });
-  const rows = await r.json();
-  return Array.isArray(rows) ? rows[0] : null;
-}
-
-async function sbUpdateBooking(id, patch) {
-  await fetch(COMMON_SUPABASE_URL + '/rest/v1/bookings?id=eq.' + id, {
-    method: 'PATCH',
-    headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-    body: JSON.stringify(patch)
-  });
-}
-
-async function getBookings(chatId) {
-  const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/bookings?client_id=eq.' + CLIENT_ID + '&telegram_chat_id=eq.' + chatId + '&order=slot.desc&limit=5', {
-    headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY }
-  });
-  const rows = await r.json();
-  return Array.isArray(rows) ? rows : [];
-}
-
-async function showSlots(chatId) {
-  const slots = buildSlots(9);
-  if (!slots.length) {
-    await sendTelegram(chatId, 'Свободных окон на ближайшие дни нет — напишите администратору.');
-    return;
-  }
-  const kb = slots.map(ts => [{ text: slotLabel(ts), callback_data: 'bk_' + ts }]);
-  kb.push([{ text: '👤 Позвать администратора', callback_data: 'mgr' }]);
-  await sendTelegram(chatId, 'Выберите удобное время:', kb);
-}
-
-async function showServices(chatId) {
-  if (!SERVICES.length) { await showSlots(chatId); return; }
-  const kb = SERVICES.map((s, i) => [{ text: s.name + (s.price ? ' — ' + s.price + '₽' : ''), callback_data: 'bs_' + i }]);
-  kb.push([{ text: 'Другое / не знаю', callback_data: 'bs_x' }]);
-  kb.push([{ text: '👤 Позвать администратора', callback_data: 'mgr' }]);
-  await sendTelegram(chatId, 'Что планируете делать?', kb);
-}
-
-async function startBooking(chatId) {
-  let sess = await getSessionByTelegram(chatId);
-  if (!sess) {
-    const sid = 'tg_' + chatId + '_' + CLIENT_ID;
-    await getOrCreateSession(sid);
-    await updateSession(sid, { telegram_chat_id: chatId });
-    sess = await getSessionByTelegram(chatId);
-  }
-  if (BRANCHES.length && !(sess && sess.branch)) {
-    const kb = [];
-    for (let i = 0; i < BRANCHES.length; i += 2) {
-      kb.push(BRANCHES.slice(i, i + 2).map((a, j) => ({ text: a.length > 34 ? a.slice(0, 32) + '…' : a, callback_data: 'bf_' + (i + j) })));
-    }
-    await sendTelegram(chatId, 'Выберите филиал:', kb);
-    return;
-  }
-  const prev = await getBookings(chatId);
-  if (prev.length && sess && sess.branch) {
-    await sendTelegram(chatId, 'Вы уже были у нас: ' + prev[0].branch + (prev[0].service ? ', ' + prev[0].service : '') + '.', [
-      [{ text: '🔁 Повторить прошлую запись', callback_data: 'agn' }],
-      [{ text: '🆕 Записаться по-новому', callback_data: 'new' }]
-    ]);
-    return;
-  }
-  await showServices(chatId);
-}
-
-async function repeatLastBooking(chatId) {
-  const prev = await getBookings(chatId);
-  if (!prev.length) { await showServices(chatId); return; }
-  const last = prev[0];
-  const sess = await getSessionByTelegram(chatId);
-  if (sess) await updateSession(sess.session_id, { branch: last.branch || sess.branch, service: last.service || null });
-  await sendTelegram(chatId, 'Повторяем: ' + (last.branch || '') + (last.service ? ', ' + last.service : '') + '.', [[{ text: '🗺 Маршрут', callback_data: 'route' }]]);
-  await showSlots(chatId);
-}
-
-async function confirmBooking(chatId, ts) {
-  const sess = await getSessionByTelegram(chatId);
-  const branch = sess && sess.branch ? sess.branch : '';
-  const service = sess && sess.service ? sess.service : '';
-  const svc = SERVICES.find(s => s.name === service);
-  const price = svc && svc.price ? svc.price : null;
-
-  await sbInsertBooking({
-    client_id: CLIENT_ID,
-    telegram_chat_id: chatId,
-    branch: branch || null,
-    service: service || null,
-    price: price,
-    slot: new Date(ts).toISOString(),
-    status: 'new'
-  });
-
-  await sendTelegram(chatId, 'Записал вас: <b>' + slotLabel(ts) + '</b>' +
-    (service ? ', ' + service : '') +
-    (branch ? '\nФилиал: ' + branch : '') +
-    '\n\nЖдём! Если планы изменятся — напишите.');
-
-  const promo = branch && PROMOS[branch];
-  if (promo) await sendTelegram(chatId, '🎁 ' + promo);
-
-  try {
-    const local = new Date(ts + TZ_OFFSET * 3600000);
-    const day = local.getUTCDay();
-    const hour = local.getUTCHours();
-    for (const rule of PROMO_RULES) {
-      const days = Array.isArray(rule.days) ? rule.days : [];
-      const okDay = !days.length || days.includes(day);
-      const okHour = (rule.from == null || hour >= rule.from) && (rule.to == null || hour < rule.to);
-      if (okDay && okHour && rule.text) { await sendTelegram(chatId, '🎁 ' + rule.text); break; }
-    }
-  } catch (e) {}
-
-  if (MANAGER_CHAT_ID) {
-    await sendTelegram(MANAGER_CHAT_ID, '📅 <b>Новая запись</b>\n\n' +
-      slotLabel(ts) +
-      (service ? '\nУслуга: ' + service : '') +
-      (branch ? '\nФилиал: ' + branch : '') +
-      '\nКлиент: ' + chatId);
-  }
-
-  if (branch && sess && sess.lat && sess.lon) {
-    try { await sendRouteTo(chatId, sess.lat, sess.lon, branch); } catch (e) {}
-  }
-}
-
-cron.schedule('*/10 * * * *', async () => {
-  try {
-    const soon = new Date(Date.now() + 120 * 60000).toISOString();
-    const after = new Date(Date.now() + 60 * 60000).toISOString();
-    const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/bookings?client_id=eq.' + CLIENT_ID + '&reminded=eq.false&slot=gte.' + after + '&slot=lte.' + soon, {
-      headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY }
-    });
-    const rows = await r.json();
-    for (const b of Array.isArray(rows) ? rows : []) {
-      await sendTelegram(b.telegram_chat_id, 'Напоминаем: вы записаны на ' + slotLabel(new Date(b.slot).getTime()) +
-        (b.branch ? ' (' + b.branch + ')' : '') + '. Ждём вас!');
-      await sbUpdateBooking(b.id, { reminded: true });
-    }
-  } catch (e) { console.log('reminder cron error:', e.message); }
-});
-
-cron.schedule('*/15 * * * *', async () => {
-  try {
-    const past = new Date(Date.now() - 2 * 3600000).toISOString();
-    const limit = new Date(Date.now() - 7 * 86400000).toISOString();
-    const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/bookings?client_id=eq.' + CLIENT_ID + '&review_sent=eq.false&slot=lte.' + past + '&slot=gte.' + limit, {
-      headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY }
-    });
-    const rows = await r.json();
-    for (const b of Array.isArray(rows) ? rows : []) {
-      await sendTelegram(b.telegram_chat_id, 'Как всё прошло? Оцените визит:', [[
-        { text: '1', callback_data: 'rev_1_' + b.id },
-        { text: '2', callback_data: 'rev_2_' + b.id },
-        { text: '3', callback_data: 'rev_3_' + b.id },
-        { text: '4', callback_data: 'rev_4_' + b.id },
-        { text: '5', callback_data: 'rev_5_' + b.id }
-      ]]);
-      await sbUpdateBooking(b.id, { review_sent: true });
-    }
-  } catch (e) { console.log('review cron error:', e.message); }
-});
-
-
-app.get('/api/get-bookings', async (req, res) => {
-  try {
-    const uid = getRequesterId(req);
-    if (!uid) return res.status(401).json({ error: 'unauthorized' });
-    const { client_id } = req.query;
-    const allowed = await ownedClientIds(uid);
-    if (allowed && (!client_id || !allowed.includes(client_id))) {
-      return res.status(403).json({ error: 'forbidden' });
-    }
-    const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/bookings?client_id=eq.' + client_id + '&order=slot.desc&limit=200', {
-      headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY }
-    });
-    res.json(await r.json());
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.post('/api/booking-update', async (req, res) => {
-  try {
-    const uid = getRequesterId(req);
-    if (!uid) return res.status(401).json({ error: 'unauthorized' });
-    const { id, client_id, patch } = req.body || {};
-    if (!id || !client_id) return res.status(400).json({ error: 'no id' });
-    const allowed = await ownedClientIds(uid);
-    if (allowed && !allowed.includes(client_id)) return res.status(403).json({ error: 'forbidden' });
-    const body = {};
-    for (const k of ['status', 'rating', 'notes']) if (patch && Object.prototype.hasOwnProperty.call(patch, k)) body[k] = patch[k];
-    if (!Object.keys(body).length) return res.status(400).json({ error: 'empty patch' });
-    const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/bookings?id=eq.' + id + '&client_id=eq.' + client_id, {
-      method: 'PATCH',
-      headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-      body: JSON.stringify(body)
-    });
-    if (!r.ok) throw new Error((await r.text()).slice(0, 200));
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-
-// ========== ПОЧТА: отправка отчёта ==========
-let nodemailer = null;
-try { nodemailer = require('nodemailer'); } catch (e) { console.log('nodemailer не установлен'); }
-
-app.post('/api/send-report-email', async (req, res) => {
-  try {
-    const uid = getRequesterId(req);
-    if (!uid) return res.status(401).json({ error: 'unauthorized' });
-    const allowed = await ownedClientIds(uid);
-    if (allowed && !allowed.includes(CLIENT_ID)) return res.status(403).json({ error: 'forbidden' });
-    if (!nodemailer) return res.status(500).json({ error: 'nodemailer не установлен' });
-    if (!process.env.SMTP_HOST || !process.env.SMTP_USER) {
-      return res.status(400).json({ error: 'Почта не настроена: задайте SMTP_HOST, SMTP_USER, SMTP_PASS' });
-    }
-
-    const { email } = req.body || {};
-    const client = await getClient(CLIENT_ID);
-    const to = email || (client && client.email);
-    if (!to) return res.status(400).json({ error: 'Укажите email' });
-
-    const leads = await fetchLeads(null);
-    const buffer = await buildXlsx(leads, 'Отчёт');
-    const port = Number(process.env.SMTP_PORT || 465);
-    const transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: port,
-      secure: port === 465,
-      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-    });
-
-    await transporter.sendMail({
-      from: process.env.SMTP_FROM || process.env.SMTP_USER,
-      to: to,
-      subject: 'Заявки — ' + ((client && client.business_name) || CLIENT_ID),
-      text: 'Во вложении выгрузка заявок.',
-      attachments: [{ filename: 'leads.xlsx', content: buffer }]
-    });
-
-    res.json({ ok: true, to: to });
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-async function sendVenueCard(chatId, lat, lon, title, address) {
-  await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendVenue`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, latitude: lat, longitude: lon, title: title, address: address })
-  });
-}
-
-function yandexRouteUrl(fromLat, fromLon, toLat, toLon) {
-  return 'https://yandex.ru/maps/?rtext=' + fromLat + ',' + fromLon + '~' + toLat + ',' + toLon + '&rtt=auto';
-}
-
-async function osrmRoute(fromLat, fromLon, toLat, toLon) {
-  try {
-    const r = await fetch('https://router.project-osrm.org/route/v1/driving/' + fromLon + ',' + fromLat + ';' + toLon + ',' + toLat + '?overview=false');
-    const j = await r.json();
-    const rt = j.routes && j.routes[0];
-    if (!rt) return null;
-    return { km: rt.distance / 1000, min: Math.round(rt.duration / 60) };
-  } catch (e) { return null; }
-}
-
-function fmtKm(km) {
-  return km >= 10 ? Math.round(km) + ' км' : km.toFixed(1) + ' км';
-}
-
-async function sendRouteTo(chatId, fromLat, fromLon, branch) {
-  const geo = BRANCHES_GEO.find(b => b.addr === branch);
-  if (!geo) {
-    await sendTelegram(chatId, 'Не знаю координат этого филиала — уточните у администратора.');
-    return false;
-  }
-  const rt = await osrmRoute(fromLat, fromLon, geo.lat, geo.lon);
-  await sendVenueCard(chatId, geo.lat, geo.lon, branch, 'Филиал');
-  const line1 = '🗺 Маршрут до <b>' + branch + '</b>';
-  const line2 = rt ? '📏 ' + fmtKm(rt.km) + ' · ~' + rt.min + ' мин на машине' : '';
-  const line3 = '🕐 Работаем ' + WORK_START + ':00–' + WORK_END + ':00';
-  const line4 = '<a href="' + yandexRouteUrl(fromLat, fromLon, geo.lat, geo.lon) + '">Открыть маршрут в Яндекс.Картах</a>';
-  await sendTelegram(chatId, [line1, line2, line3, line4].filter(Boolean).join('\n'));
-  return true;
-}
-
-async function extractProducts(text) {
-  try {
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': 'Bearer ' + OPENROUTER_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: AI_MODEL_CHAT,
-        temperature: 0.1,
-        max_tokens: 2000,
-        messages: [{
-          role: 'user',
-          content: 'Выдели из текста сайта товары и услуги с ценами. Верни строгий JSON-массив объектов {"name","price","description"} без пояснений и без markdown. Если товаров и цен нет — верни [].\n\nТЕКСТ:\n' + String(text).slice(0, 12000)
-        }]
-      })
-    });
-    const data = await res.json();
-    let raw = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
-    raw = raw.trim().replace(/^```json/i, '').replace(/^```/, '').replace(/```$/, '').trim();
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr.slice(0, 80) : [];
-  } catch (e) {
-    console.log('extractProducts error:', e.message);
-    return [];
-  }
-}
-
-async function saveProducts(list, sourceUrl) {
-  try {
-    const headers = { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY };
-    if (!list.length) return 0;
-    await fetch(COMMON_SUPABASE_URL + '/rest/v1/products?client_id=eq.' + CLIENT_ID, { method: 'DELETE', headers: headers });
-    const rows = list.map(function (p) {
-      return {
-        client_id: CLIENT_ID,
-        name: String(p.name || '').slice(0, 200),
-        price: p.price ? String(p.price).slice(0, 50) : null,
-        description: p.description ? String(p.description).slice(0, 600) : null,
-        url: sourceUrl
-      };
-    });
-    const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/products', {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-      body: JSON.stringify(rows)
-    });
-    return r.ok ? rows.length : 0;
-  } catch (e) {
-    console.log('saveProducts error:', e.message);
-    return 0;
-  }
-}
-
-
-// ========== АДМИН-ПАНЕЛЬ ПЛАТФОРМЫ ==========
-const TARIFF_PRICES = { start: 1990, business: 2490, unlimited: 4990, result: 0 };
-
-async function sbSelect(pathAndQuery) {
-  const r = await fetch(COMMON_SUPABASE_URL + '/rest/v1/' + pathAndQuery, {
-    headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY }
-  });
-  const data = await r.json();
-  return Array.isArray(data) ? data : [];
-}
-
-app.get('/admin', (req, res) => {
-  res.sendFile(path.join(__dirname, 'admin.html'));
-});
-
-app.get('/api/admin-stats', async (req, res) => {
-  try {
-    const uid = getRequesterId(req);
-    if (String(uid) !== ADMIN_TG_ID) return res.status(403).json({ error: 'forbidden' });
-
-    const [clients, leads, bookings, docs, products] = await Promise.all([
-      sbSelect('clients?select=*&order=id'),
-      sbSelect('leads?select=client_id'),
-      sbSelect('bookings?select=client_id,slot,status'),
-      sbSelect('documents?select=client_id'),
-      sbSelect('products?select=client_id')
-    ]);
-
-    const count = (arr) => {
-      const map = {};
-      for (const x of arr) map[x.client_id] = (map[x.client_id] || 0) + 1;
-      return map;
-    };
-    const leadsMap = count(leads);
-    const bookingsMap = count(bookings);
-    const docsMap = count(docs);
-    const productsMap = count(products);
-
-    const now = Date.now();
-    let mrr = 0;
-    const enriched = clients.map(function (c) {
-      const paid = c.paid_until ? new Date(c.paid_until).getTime() : 0;
-      const daysLeft = paid ? Math.ceil((paid - now) / 86400000) : null;
-      const price = TARIFF_PRICES[c.tariff] || 0;
-      if (paid > now) mrr += price;
-      return {
-        id: c.id,
-        client_id: c.client_id,
-        business_name: c.business_name,
-        tariff: c.tariff || 'business',
-        price: price,
-        paid_until: c.paid_until,
-        days_left: daysLeft,
-        leads_limit: c.leads_limit,
-        owner_telegram_id: c.owner_telegram_id,
-        leads: leadsMap[c.client_id] || 0,
-        bookings: bookingsMap[c.client_id] || 0,
-        documents: docsMap[c.client_id] || 0,
-        products: productsMap[c.client_id] || 0
-      };
-    });
-
-    res.json({
-      total_clients: clients.length,
-      active_clients: enriched.filter(function (c) { return c.days_left !== null && c.days_left > 0; }).length,
-      expiring_soon: enriched.filter(function (c) { return c.days_left !== null && c.days_left >= 0 && c.days_left <= 7; }).length,
-      mrr: mrr,
-      clients: enriched
-    });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-app.post('/api/backup-verify', async (req, res) => {
-  try {
-    const uid = getRequesterId(req);
-    if (String(uid) !== ADMIN_TG_ID) return res.status(403).json({ error: 'forbidden' });
-
-    const listRes = await fetch(COMMON_SUPABASE_URL + '/storage/v1/object/list/backups', {
-      method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY,
-        'apikey': COMMON_SUPABASE_KEY,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ prefix: '', limit: 50, sortBy: { column: 'created_at', order: 'desc' } })
-    });
-    const items = await listRes.json();
-    const all = Array.isArray(items) ? items : [];
-    const list = all.filter(function (x) { return String(x.name).indexOf('dump-') === 0; });
-    if (!list.length) return res.json({ ok: false, error: 'бэкапов основной базы нет' });
-
-    const latest = list[0];
-    const fileRes = await fetch(COMMON_SUPABASE_URL + '/storage/v1/object/backups/' + latest.name, {
-      headers: { 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY, 'apikey': COMMON_SUPABASE_KEY }
-    });
-    if (!fileRes.ok) return res.json({ ok: false, error: 'не удалось скачать', status: fileRes.status });
-
-    const dump = await fileRes.json();
-    const data = dump.data || {};
-    const report = {};
-    let ok = true;
-    for (const table of Object.keys(data)) {
-      const rows = Array.isArray(data[table]) ? data[table].length : 0;
-      const live = await sbSelect(table + '?select=id');
-      report[table] = { in_backup: rows, now: live.length };
-      if ((table === 'clients' || table === 'documents') && rows === 0) ok = false;
-    }
-
-    res.json({ ok: ok, backup: latest.name, created_at: latest.created_at, size: latest.metadata && latest.metadata.size, tables: report });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
 });
 
 app.get('/health', (req, res) => {
