@@ -2179,7 +2179,10 @@ async function checkBots(alert = true) {
   const results = [];
   for (const c of Array.isArray(clients) ? clients : []) {
     if (!c.client_id || c.client_id === 'demo-client') continue;
-    const url = `https://chat-bot-${String(c.client_id).toLowerCase()}.onrender.com/health`;
+    const routerBase = (process.env.ROUTER_URL || '').replace(/\/$/, '');
+    const url = routerBase
+      ? routerBase + '/health/' + encodeURIComponent(c.client_id)
+      : `https://chat-bot-${String(c.client_id).toLowerCase()}.onrender.com/health`;
     let ok = false;
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
