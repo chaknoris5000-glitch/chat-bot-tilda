@@ -174,7 +174,9 @@ async function getClient(clientId) {
 }
 
 function isPaid(client) {
-  if (!client || !client.paid_until) return false;
+  if (!client) return false;
+  if (!client.owner_telegram_id) return true;
+  if (!client.paid_until) return true;
   return new Date(client.paid_until) > new Date();
 }
 
@@ -1710,6 +1712,8 @@ cron.schedule('0 10 * * *', async () => {
     } catch(e) {}
 
     for (const client of clients) {
+      // клиент ещё не забрал бота: счётчик не идёт, напоминаний нет
+      if (!client.owner_telegram_id) continue;
       if (!client.paid_until) continue;
 
       const paidDate = new Date(client.paid_until);
