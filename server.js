@@ -176,8 +176,14 @@ async function getClient(clientId) {
 function isPaid(client) {
   if (!client) return false;
   if (!client.owner_telegram_id) return true;
-  if (!client.paid_until) return true;
-  return new Date(client.paid_until) > new Date();
+  const now = new Date();
+  if (client.paid_until && new Date(client.paid_until) > now) return true;
+  if (client.trial_started_at) {
+    const days = Number(client.trial_days || 7);
+    const trialEnd = new Date(new Date(client.trial_started_at).getTime() + days * 86400000);
+    if (trialEnd > now) return true;
+  }
+  return false;
 }
 
 async function extendPayment(clientId, months = 1) {
@@ -1714,9 +1720,18 @@ cron.schedule('0 10 * * *', async () => {
     for (const client of clients) {
       // клиент ещё не забрал бота: счётчик не идёт, напоминаний нет
       if (!client.owner_telegram_id) continue;
-      if (!client.paid_until) continue;
 
-      const paidDate = new Date(client.paid_until);
+      const trialDays = Number(client.trial_days || 7);
+      const trialEnd = client.trial_started_at
+        ? new Date(new Date(client.trial_started_at).getTime() + trialDays * 86400000)
+        : null;
+      const endDate = (client.paid_until && new Date(client.paid_until) > new Date())
+        ? new Date(client.paid_until)
+        : trialEnd;
+      if (!endDate) continue;
+      const isTrial = !(client.paid_until && new Date(client.paid_until) > new Date());
+
+      const paidDate = new Date(endDate);
       paidDate.setHours(0, 0, 0, 0);
 
       const diffTime = paidDate.getTime() - today.getTime();
