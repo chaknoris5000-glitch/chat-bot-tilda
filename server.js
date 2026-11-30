@@ -1731,6 +1731,22 @@ cron.schedule('0 10 * * *', async () => {
       if (!endDate) continue;
       const isTrial = !(client.paid_until && new Date(client.paid_until) > new Date());
 
+      // пробный период: отдельные сообщения
+      if (isTrial && chatId && (diffDays === 1 || diffDays === 0)) {
+        try {
+          const trialKeyboard = botUsername ? [[{ text: '💳 Оформить подписку', url: 'https://t.me/' + botUsername + '?start=pay_' + (client.tariff || 'business') + '_month' }]] : null;
+          const trialText = diffDays === 1
+            ? '⏳ <b>Завтра заканчивается пробный период</b>\n\n' +
+              'У «' + (client.business_name || client.client_id) + '» остался 1 день бесплатного доступа.\n' +
+              'Оформите подписку, чтобы бот продолжал отвечать клиентам.'
+            : '⛔️ <b>Пробный период закончился</b>\n\n' +
+              'Бесплатные 7 дней для «' + (client.business_name || client.client_id) + '» завершились.\n' +
+              'Бот приостановлен. Оформите подписку, чтобы снова принимать заявки.';
+          await sendTelegram(chatId, trialText, trialKeyboard);
+        } catch (e) { console.log('trial notify error:', e.message); }
+        continue;
+      }
+
       const paidDate = new Date(endDate);
       paidDate.setHours(0, 0, 0, 0);
 
