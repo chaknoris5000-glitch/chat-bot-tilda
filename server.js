@@ -1742,7 +1742,9 @@ cron.schedule('0 10 * * *', async () => {
             : '⛔️ <b>Пробный период закончился</b>\n\n' +
               'Бесплатные 7 дней для «' + (client.business_name || client.client_id) + '» завершились.\n' +
               'Бот приостановлен. Оформите подписку, чтобы снова принимать заявки.';
-          await sendTelegram(chatId, trialText, trialKeyboard);
+          const refLink = 'https://t.me/' + (botUsername || 'vadim602_bot') + '?startapp=ref';
+          const refAdd = '\n\nЕсли хотите продолжить пользоваться бесплатно — порекомендуйте этого AI-бота своим знакомым: <a href="' + refLink + '">рекомендовать</a>. Там условия и ваш учёт баллов.';
+          await sendTelegram(chatId, trialText + (diffDays === 0 ? refAdd : ''), trialKeyboard);
         } catch (e) { console.log('trial notify error:', e.message); }
         continue;
       }
