@@ -934,7 +934,17 @@ app.post('/yookassa-webhook', async (req, res) => {
         const monthsToAdd = period === 'year' ? 12 : 1;
         await extendPayment(chatId.toString(), monthsToAdd); 
         
-        const tariffName = TARIFFS[tariffKey]?.name || 'AI-Администратор';
+    
+    // синхронизация статуса с роутером (клиент мог платить через мини-приложение)
+    try {
+      await fetch('https://bot-router.onrender.com/api/payment-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-shared': 'ai-admin-shared-2026' },
+        body: JSON.stringify({ telegram_id: String(chatId), tariff: tariffKey, months: monthsToAdd })
+      });
+    } catch (e) { console.log('payment sync error:', e.message); }
+
+    const tariffName = TARIFFS[tariffKey]?.name || 'AI-Администратор';
         const periodLabel = period === 'year' ? '1 год' : '1 месяц';
 
         await sendTelegram(chatId, 
