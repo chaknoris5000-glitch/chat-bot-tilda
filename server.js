@@ -960,6 +960,21 @@ app.post('/yookassa-webhook', async (req, res) => {
   }
 });
 
+
+// Платёжная ссылка для внешнего приложения
+app.post('/api/pay-link', async (req, res) => {
+  try {
+    if (String(req.headers['x-shared'] || '') !== 'ai-admin-shared-2026') return res.status(403).json({ error: 'forbidden' });
+    const body = req.body || {};
+    const tariffKey = String(body.tariff || '');
+    const period = body.period === 'year' ? 'year' : 'month';
+    if (!TARIFFS[tariffKey]) return res.status(400).json({ error: 'tariff' });
+    const url = await createYookassaPayment(String(body.chat_id || '0'), tariffKey, period);
+    if (!url) return res.status(500).json({ error: 'no link' });
+    res.json({ ok: true, url: url });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.post('/message', async (req, res) => {
   try {
     const { message, session_id } = req.body;
