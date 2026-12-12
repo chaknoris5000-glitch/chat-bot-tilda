@@ -1245,6 +1245,12 @@ app.post('/telegram-webhook', async (req, res) => {
       ];
 
       if (payload === 'free') {
+        fetch('https://bot-router.onrender.com/api/partner/trial', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-shared': process.env.SHARED_KEY || 'ai-admin-shared-2026' },
+          body: JSON.stringify({ telegram_id: chatId, name: (msg.from && msg.from.first_name) || '' })
+        }).catch(function () {});
+
         await sendTelegram(chatId, 
           `Отличное решение! 👌\n\n` +
           `Чтобы запустить тест на 7 дней, мне понадобится ваше имя и телефон. Напишите их сюда, и я передам данные менеджеру.\n\n` +
