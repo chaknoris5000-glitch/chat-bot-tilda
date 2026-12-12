@@ -1171,14 +1171,16 @@ app.post('/telegram-webhook', async (req, res) => {
 
     if (text.startsWith('/start')) {
       const parts = text.split(' ');
-      const payload = parts[1] || '';
+      let payload = parts[1] || '';
 
-      if (/^ref_[A-Za-z0-9]+$/.test(payload)) {
+      const refMatch = /^ref_([A-Za-z0-9]{4,12})(?:_(.+))?$/.exec(payload);
+      if (refMatch) {
         fetch('https://bot-router.onrender.com/api/partner/pending', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-shared': process.env.SHARED_KEY || 'ai-admin-shared-2026' },
-          body: JSON.stringify({ telegram_id: chatId, code: payload.slice(4) })
+          body: JSON.stringify({ telegram_id: chatId, code: refMatch[1] })
         }).catch(function () {});
+        payload = refMatch[2] || '';
       }
 
                         if (payload.startsWith('sess_')) {
