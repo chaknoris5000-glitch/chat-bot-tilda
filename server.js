@@ -1174,18 +1174,6 @@ app.post('/telegram-webhook', async (req, res) => {
     } else return;
 
 
-    if (String(chatId) === String(ADMIN_TG_ID) && !text.startsWith('/')) {
-      try {
-        await fetch(COMMON_SUPABASE_URL + '/rest/v1/inbox', {
-          method: 'POST',
-          headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-          body: JSON.stringify({ from_id: Number(chatId), text: text, source: 'telegram' })
-        });
-        await sendTelegram(chatId, 'Принял.');
-      } catch (e) { console.log('inbox error:', e.message); }
-      return;
-    }
-
     const isManager = String(chatId) === String(MANAGER_CHAT_ID);
 
     if (text.startsWith('/start')) {
