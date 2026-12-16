@@ -945,6 +945,36 @@ app.post('/yookassa-webhook', async (req, res) => {
     
     if (event.event === 'payment.succeeded') {
       const payment = event.object;
+      const pid = String(payment.id || '');
+      if (!pid) return;
+      // проверяем платёж через API ЮKassa (защита от поддельного вебхука)
+      let verified = false;
+      try {
+        const shop = process.env.YOOKASSA_SHOP_ID || '';
+        const secret = process.env.YOOKASSA_SECRET_KEY || '';
+        if (shop && secret) {
+          const vr = await fetch('https://api.yookassa.ru/v3/payments/' + encodeURIComponent(pid), {
+            headers: { Authorization: 'Basic ' + Buffer.from(shop + ':' + secret).toString('base64') }
+          });
+          if (vr.ok) {
+            const v = await vr.json();
+            if (v.status === 'succeeded' && v.metadata && String(v.metadata.chat_id) === String(payment.metadata && payment.metadata.chat_id) && String(v.metadata.tariff) === String(payment.metadata && payment.metadata.tariff)) verified = true;
+          }
+        }
+      } catch (e) { console.log('yookassa verify error:', e.message); }
+      if (!verified) { console.log('yookassa webhook rejected: payment not verified', pid); return; }
+      // защита от повторного начисления по одному платежу
+      try {
+        const ex = await fetch(COMMON_SUPABASE_URL + '/rest/v1/payments?payment_id=eq.' + encodeURIComponent(pid) + '&select=payment_id&limit=1', {
+          headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY }
+        });
+        const exRows = await ex.json();
+        if (Array.isArray(exRows) && exRows.length) { console.log('yookassa duplicate payment', pid); return; }
+        await fetch(COMMON_SUPABASE_URL + '/rest/v1/payments', {
+          method: 'POST', headers: { 'apikey': COMMON_SUPABASE_KEY, 'Authorization': 'Bearer ' + COMMON_SUPABASE_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+          body: JSON.stringify({ payment_id: pid, chat_id: String((payment.metadata || {}).chat_id || ''), tariff: String((payment.metadata || {}).tariff || ''), period: String((payment.metadata || {}).period || 'month'), amount: Number((payment.amount || {}).value || 0) })
+        });
+      } catch (e) { console.log('yookassa idempotency error:', e.message); }
       const chatId = payment.metadata.chat_id;
       const tariffKey = payment.metadata.tariff;
       const period = payment.metadata.period || 'month';
