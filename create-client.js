@@ -33,7 +33,7 @@ async function createClient() {
   const ghHeaders = { Authorization: `token ${GITHUB_TOKEN}`, Accept: 'application/vnd.github.v3+json' };
 
   try {
-    const moduleNames = ['file-tools.js','media-gen.js','geo-tools.js','tts.js','project-brief.js'];
+    const moduleNames = ['file-tools.js','media-gen.js','geo-tools.js','tts.js','project-brief.js','local-voice.js','local-transcribe.py'];
     const [sRes, pRes, cRes, aRes, ...moduleRes] = await Promise.all([
       axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/server.js`, { headers: ghHeaders }),
       axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/package.json`, { headers: ghHeaders }),
@@ -126,6 +126,7 @@ const githubRepoUrl = ghRes.data.html_url;
         { key: 'COMMON_SUPABASE_KEY', value: process.env.COMMON_SUPABASE_KEY },
         { key: 'TELEGRAM_TOKEN', value: botToken },
         { key: 'OPENROUTER_KEY', value: process.env.COMMON_OPENROUTER_KEY },
+        { key: 'ASSISTANT_KEY', value: 'ai-admin-assistant-2026' },
         { key: 'FIRECRAWL_KEY', value: process.env.COMMON_FIRECRAWL_KEY },
         { key: 'YOOKASSA_SHOP_ID', value: process.env.YOOKASSA_SHOP_ID },
         { key: 'YOOKASSA_SECRET_KEY', value: process.env.YOOKASSA_SECRET_KEY }
