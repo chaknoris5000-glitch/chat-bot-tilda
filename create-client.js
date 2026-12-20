@@ -4,6 +4,7 @@ const GITHUB_TOKEN = process.env.MY_GITHUB_TOKEN || '';
 const RENDER_API_KEY = process.env.RENDER_API_KEY || '';
 const GITHUB_OWNER = 'chaknoris5000-glitch';
 const SOURCE_REPO = 'chaknoris5000-glitch/chat-bot-tilda';
+const NEW_SOURCE_REPO = 'chaknoris5000-glitch/bot-router';
 
 const clientId = process.argv[2];
 const businessName = process.argv[3];
@@ -32,27 +33,24 @@ async function createClient() {
   const ghHeaders = { Authorization: `token ${GITHUB_TOKEN}`, Accept: 'application/vnd.github.v3+json' };
 
   try {
-    const [sRes, pRes, cRes, aRes] = await Promise.all([
-      axios.get(`https://api.github.com/repos/${SOURCE_REPO}/contents/server.js`, { headers: ghHeaders }),
-      axios.get(`https://api.github.com/repos/${SOURCE_REPO}/contents/package.json`, { headers: ghHeaders }),
-      axios.get(`https://api.github.com/repos/${SOURCE_REPO}/contents/crm.html`, { headers: ghHeaders }),
-      axios.get(`https://api.github.com/repos/${SOURCE_REPO}/contents/app.html`, { headers: ghHeaders })
+    const moduleNames = ['file-tools.js','media-gen.js','geo-tools.js','tts.js','project-brief.js'];
+    const [sRes, pRes, cRes, aRes, ...moduleRes] = await Promise.all([
+      axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/server.js`, { headers: ghHeaders }),
+      axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/package.json`, { headers: ghHeaders }),
+      axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/crm.html`, { headers: ghHeaders }),
+      axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/app.html`, { headers: ghHeaders }),
+      ...moduleNames.map(fn => axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/${fn}`, { headers: ghHeaders }))
     ]);
 
     let serverCode = Buffer.from(sRes.data.content, 'base64').toString('utf8');
     const generatedPrompt = await generatePrompt(businessName, siteUrl);
-    serverCode = serverCode.replace(/const BUSINESS_PROMPT = .*?;/s, `const BUSINESS_PROMPT = ${JSON.stringify(generatedPrompt)};`);
-    
- const packageJson = Buffer.from(pRes.data.content, 'base64').toString('utf8');
-let crmHtml = Buffer.from(cRes.data.content, 'base64').toString('utf8');
-let appHtml = Buffer.from(aRes.data.content, 'base64').toString('utf8');
-appHtml = appHtml.replace(/const BOT_CLIENT_ID = .*?;/, `const BOT_CLIENT_ID = '${clientId}';`);
-crmHtml = crmHtml.replace(/const BOT_CLIENT_ID = .*?;/, `const BOT_CLIENT_ID = '${clientId}';`);
-serverCode = serverCode.replace(/const CLIENT_ID = .*?;/, `const CLIENT_ID = '${clientId}';`);
-serverCode = serverCode.replace(/const BUSINESS_NAME = .*?;/, `const BUSINESS_NAME = '${businessName}';`);
-serverCode = serverCode.replace(/const SITE_TO_CRAWL = .*?;/, `const SITE_TO_CRAWL = '${siteUrl}';`);
-serverCode = serverCode.replace(/const BASE_URL = .*?;/, `const BASE_URL = '${siteUrl}';`);
-serverCode = serverCode.replace(/const BOT_CLIENT_ID = .*?;/, `const BOT_CLIENT_ID = '${clientId}';`);
+    const packageJson = Buffer.from(pRes.data.content, 'base64').toString('utf8');
+    const moduleFiles = {};
+    moduleNames.forEach((fn, i) => { moduleFiles[fn] = Buffer.from(moduleRes[i].data.content, 'base64').toString('utf8'); });
+    let crmHtml = Buffer.from(cRes.data.content, 'base64').toString('utf8');
+    let appHtml = Buffer.from(aRes.data.content, 'base64').toString('utf8');
+    appHtml = appHtml.replace(/const BOT_CLIENT_ID = .*?;/, `const BOT_CLIENT_ID = '${clientId}';`);
+    crmHtml = crmHtml.replace(/const BOT_CLIENT_ID = .*?;/, `const BOT_CLIENT_ID = '${clientId}';`);
 serverCode = serverCode.replace(/if \(lowerMsg\.includes\('тариф'\).*?\}\n/s, '');
 serverCode = serverCode.replace(/if \(lowerMsg\.includes\('пример'\).*?\}\n/s, '');
 const ghRes = await axios.post(`https://api.github.com/user/repos`, { name: `chat-bot-${clientId}`, private: false }, { headers: ghHeaders });
@@ -66,6 +64,9 @@ const githubRepoUrl = ghRes.data.html_url;
     await uploadFile('package.json', packageJson, 'Add package.json');
     await uploadFile('crm.html', crmHtml, 'Add crm.html');
     await uploadFile('app.html', appHtml, 'Add app.html');
+    for (const [fn, content] of Object.entries(moduleFiles)) {
+      await uploadFile(fn, content, 'Add ' + fn);
+    }
 
     const commonSupabaseUrl = process.env.COMMON_SUPABASE_URL;
     const commonSupabaseKey = process.env.COMMON_SUPABASE_KEY;
@@ -95,7 +96,9 @@ const githubRepoUrl = ghRes.data.html_url;
         chat_id: parseInt(managerChatId, 10),
         paid_until: new Date(Date.now() + 7 * 86400000).toISOString(),
         timezone: timezone || detectedTimezone,
-        prompt: null,
+        prompt: generatedPrompt,
+        tg_token: botToken || null,
+        config: { site_url: siteUrl },
         tariff: tariff,           
         leads_limit: leadsLimit, 
         owner_telegram_id: (ownerTelegramId && !isNaN(ownerTelegramId) && ownerTelegramId !== 'НЕТ_ТОКЕНА') ? Number(ownerTelegramId) : null
