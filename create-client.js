@@ -112,7 +112,8 @@ const githubRepoUrl = ghRes.data.html_url;
     await axios.post('https://api.render.com/v1/services', {
       type: 'web_service', name: `chat-bot-${clientId}`, repo: githubRepoUrl, branch: 'main', ownerId: ownerId,
       envVars: [
-        { key: 'CLIENT_ID', value: clientId }, 
+        { key: 'CLIENT_ID', value: clientId },
+        { key: 'SINGLE_CLIENT', value: '1' }, 
         { key: 'BUSINESS_NAME', value: businessName },
         { key: 'SITE_TO_CRAWL', value: siteUrl }, 
         { key: 'BASE_URL', value: siteUrl },
