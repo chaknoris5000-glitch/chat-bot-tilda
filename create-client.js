@@ -33,7 +33,7 @@ async function createClient() {
   const ghHeaders = { Authorization: `token ${GITHUB_TOKEN}`, Accept: 'application/vnd.github.v3+json' };
 
   try {
-    const moduleNames = ['file-tools.js','media-gen.js','geo-tools.js','tts.js','project-brief.js','local-voice.js','local-transcribe.py'];
+    const moduleNames = ['file-tools.js','geo-tools.js','tts.js','project-brief.js','local-voice.js','local-transcribe.py'];
     const [sRes, pRes, cRes, aRes, ...moduleRes] = await Promise.all([
       axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/server.js`, { headers: ghHeaders }),
       axios.get(`https://api.github.com/repos/${NEW_SOURCE_REPO}/contents/package.json`, { headers: ghHeaders }),
